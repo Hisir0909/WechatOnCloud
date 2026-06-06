@@ -4,6 +4,15 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 
 export type Role = 'admin' | 'sub';
+export type AppType = 'wechat' | 'qq';
+
+export function normalizeAppType(v: unknown): AppType {
+  return v === 'qq' ? 'qq' : 'wechat';
+}
+
+export function appLabel(appType: AppType): string {
+  return appType === 'qq' ? 'QQ' : '微信';
+}
 
 export interface User {
   id: string;
@@ -12,7 +21,7 @@ export interface User {
   passwordHash: string;
   disabled: boolean;
   createdAt: string;
-  // 该账户可访问的微信实例 id 列表。admin 隐式全部，忽略此字段。
+  // 该账户可访问的实例 id 列表。admin 隐式全部，忽略此字段。
   allowedInstances: string[];
   // 仍在使用初始默认密码时为 true，前端据此提示尽快改密；任意一次改密/重置后清除。
   mustChangePassword?: boolean;
@@ -28,8 +37,9 @@ const DEFAULT_ADMIN_PASSWORD = 'wechat';
 export interface Instance {
   id: string; // 短 id，用于容器/卷命名
   name: string; // 显示名
-  containerName: string; // woc-wx-<id>
-  volumeName: string; // woc-data-<id>
+  appType: AppType; // wechat | qq
+  containerName: string; // wechat: woc-wx-<id>; qq: woc-qq-<id>
+  volumeName: string; // wechat: woc-data-<id>; qq: woc-qq-data-<id>
   kasmUser: string; // 随机生成，服务端注入反代，永不下发前端
   kasmPassword: string;
   createdAt: string;
@@ -77,6 +87,10 @@ export function initStore() {
   }
   // 迁移：补齐新增字段，兼容旧账号文件
   if (!Array.isArray(data.instances)) data.instances = [];
+  for (const i of data.instances) {
+    // 旧版本所有实例都是微信；补 appType 保持兼容。
+    i.appType = normalizeAppType((i as any).appType);
+  }
   for (const u of data.users) {
     if (!Array.isArray(u.allowedInstances)) u.allowedInstances = [];
   }
@@ -197,6 +211,7 @@ function sanitizeInstanceIds(ids: string[]): string[] {
 export function publicInstance(i: Instance) {
   return {
     id: i.id,
+    appType: i.appType,
     name: i.name,
     createdAt: i.createdAt,
     createdBy: i.createdBy,
@@ -254,7 +269,7 @@ export function userCanAccess(u: User, instanceId: string) {
 // id（避免出现"卷叫 woc-data-abc，但实例 id 是 def"这种命名错配）。若旧 id 与现存实例冲突或卷名
 // 非标准前缀，则退回新生成 id，仅卷名指向旧卷。
 function parseIdFromVolume(volumeName: string): string | null {
-  const m = /^woc-data-([0-9a-f]{10})$/.exec(volumeName);
+  const m = /^(?:woc-data|woc-qq-data)-([0-9a-f]{10})$/.exec(volumeName);
   return m ? m[1] : null;
 }
 
@@ -263,9 +278,11 @@ export function createInstance(
   createdBy: string,
   allowedUserIds: string[] = [],
   reuseVolumeName?: string,
+  appType: AppType = 'wechat',
 ) {
+  appType = normalizeAppType(appType);
   let id = randomBytes(5).toString('hex'); // 10 hex chars
-  let volumeName = `woc-data-${id}`;
+  let volumeName = appType === 'qq' ? `woc-qq-data-${id}` : `woc-data-${id}`;
   if (reuseVolumeName) {
     const reusedId = parseIdFromVolume(reuseVolumeName);
     if (reusedId && !findInstance(reusedId)) {
@@ -275,8 +292,9 @@ export function createInstance(
   }
   const inst: Instance = {
     id,
-    name: name.trim() || `微信-${id.slice(0, 4)}`,
-    containerName: `woc-wx-${id}`,
+    appType,
+    name: name.trim() || `${appLabel(appType)}-${id.slice(0, 4)}`,
+    containerName: appType === 'qq' ? `woc-qq-${id}` : `woc-wx-${id}`,
     volumeName,
     kasmUser: 'woc',
     // 用 hex（仅 0-9a-f）：容器内 init 脚本以 `openssl passwd -apr1 ${PASSWORD}` 未加引号方式生成 .htpasswd，
@@ -336,6 +354,7 @@ export function setInstanceUsers(id: string, userIds: string[]) {
 
 // 已登记一个实例（迁移用：复用旧 ./data 卷）。返回是否新建。
 export function registerExistingInstance(opts: {
+  appType?: AppType;
   name: string;
   containerName: string;
   volumeName: string;
@@ -344,7 +363,7 @@ export function registerExistingInstance(opts: {
   createdBy: string;
 }) {
   const id = randomBytes(5).toString('hex');
-  const inst: Instance = { id, createdAt: new Date().toISOString(), ...opts };
+  const inst: Instance = { id, createdAt: new Date().toISOString(), ...opts, appType: normalizeAppType(opts.appType) };
   data.instances.push(inst);
   persist();
   return inst;

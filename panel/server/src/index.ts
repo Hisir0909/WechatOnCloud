@@ -29,6 +29,8 @@ import {
   setInstanceUsers,
   publicInstance,
   type User,
+  normalizeAppType,
+  appLabel,
   type Instance,
 } from './store.js';
 import {
@@ -239,8 +241,8 @@ app.delete('/api/admin/users/:id', async (req, reply) => {
   }
 });
 
-// ---------- 微信实例管理 ----------
-// 列出当前用户可见实例（含运行态 + 微信安装状态）
+// ---------- 实例管理 ----------
+// 列出当前用户可见实例（含运行态 + 应用安装状态；字段名 wechat 暂保留兼容前端旧结构）
 app.get('/api/instances', async (req, reply) => {
   const u = requireAuth(req, reply);
   if (!u) return;
@@ -260,22 +262,24 @@ app.post('/api/admin/instances', async (req, reply) => {
   const admin = requireAdmin(req, reply);
   if (!admin) return;
   const { name, reuseVolume } = (req.body as any) ?? {};
+  const appType = normalizeAppType((req.body as any)?.appType);
   const allowedUserIds = Array.isArray((req.body as any)?.allowedUserIds) ? (req.body as any).allowedUserIds : [];
   if (!name || String(name).trim().length === 0 || String(name).length > 30) {
     return reply.code(400).send({ error: '实例名称为 1-30 个字符' });
   }
-  // 复用卷：必须以 woc-data- 开头，且不能被现存实例占用。后端先校验，避免坏名穿透到 docker run。
+  // 复用卷：必须匹配当前应用类型的卷名前缀，且不能被现存实例占用。后端先校验，避免坏名穿透到 docker run。
   let reuseVolumeName: string | undefined;
   if (reuseVolume) {
-    if (typeof reuseVolume !== 'string' || !/^woc-data-[0-9a-zA-Z._-]{1,64}$/.test(reuseVolume)) {
-      return reply.code(400).send({ error: '复用卷名不合法' });
+    const expected = appType === 'qq' ? /^woc-qq-data-[0-9a-zA-Z._-]{1,64}$/ : /^woc-data-[0-9a-zA-Z._-]{1,64}$/;
+    if (typeof reuseVolume !== 'string' || !expected.test(reuseVolume)) {
+      return reply.code(400).send({ error: `只能复用${appLabel(appType)}实例的数据卷` });
     }
     if (listInstances().some((i) => i.volumeName === reuseVolume)) {
       return reply.code(409).send({ error: '该数据卷已被另一个实例占用' });
     }
     reuseVolumeName = reuseVolume;
   }
-  const inst = createInstance(String(name), admin.id, allowedUserIds, reuseVolumeName);
+  const inst = createInstance(String(name), admin.id, allowedUserIds, reuseVolumeName, appType);
   try {
     await runInstance(inst);
   } catch (e: any) {
@@ -285,7 +289,7 @@ app.post('/api/admin/instances', async (req, reply) => {
   return { instance: publicInstance(inst) };
 });
 
-// 列出"未被任何实例引用的 woc-data-* 数据卷"。删除实例时默认保留卷（聊天记录），但 panel 里
+// 列出"未被任何实例引用的 woc-data-* / woc-qq-data-* 数据卷"。删除实例时默认保留卷（聊天记录），但 panel 里
 // 看不到这些孤儿卷；本接口让管理员在新建实例时复用旧卷（同微信号扫码可继承聊天记录），
 // 或在不需要时彻底删除。
 app.get('/api/admin/orphan-volumes', async (req, reply) => {
@@ -299,7 +303,7 @@ app.get('/api/admin/orphan-volumes', async (req, reply) => {
   }
 });
 
-// 列出"残留的 woc-wx-* 容器"：docker 里存在但 store 没登记。多为 runInstance 启动失败遗留
+// 列出"残留的 woc-wx-* / woc-qq-* 容器"：docker 里存在但 store 没登记。多为 runInstance 启动失败遗留
 // 的 Created 容器，会占着 woc-data-<id> 卷名让删卷报 409。提供给管理员一键清理。
 app.get('/api/admin/orphan-containers', async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
@@ -332,7 +336,7 @@ app.delete('/api/admin/orphan-containers/:idOrName', async (req, reply) => {
 app.delete('/api/admin/orphan-volumes/:name', async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
   const name = (req.params as any).name;
-  if (!name || typeof name !== 'string' || !name.startsWith('woc-data-')) {
+  if (!name || typeof name !== 'string' || !(name.startsWith('woc-data-') || name.startsWith('woc-qq-data-'))) {
     return reply.code(400).send({ error: '卷名不合法' });
   }
   if (listInstances().some((i) => i.volumeName === name)) {
@@ -474,8 +478,8 @@ app.post('/api/admin/instances/:id/restart', async (req, reply) => {
   }
 });
 
-// 升级实例（仅管理员）：拉取最新微信镜像后重建（保留数据卷）。用于把旧实例更新到新版镜像
-// （如修复"最小化丢失"等），类似「更新微信」但更新的是实例容器镜像本身。
+// 升级实例（仅管理员）：拉取最新实例镜像后重建（保留数据卷）。用于把旧实例更新到新版镜像
+// （如修复"最小化丢失"等），类似「更新应用」但更新的是实例容器镜像本身。
 app.post('/api/admin/instances/:id/upgrade', async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
   const inst = findInstance((req.params as any).id);

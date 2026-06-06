@@ -1,9 +1,12 @@
 import { hostname } from 'node:os';
 import { existsSync, readdirSync } from 'node:fs';
 import Docker from 'dockerode';
-import type { Instance } from './store.js';
+import type { AppType, Instance } from './store.js';
+import { appLabel, normalizeAppType } from './store.js';
 
 const WECHAT_IMAGE = process.env.WOC_WECHAT_IMAGE || 'ghcr.io/gloridust/wechat-on-cloud:latest';
+// 原型阶段默认复用同一个实例镜像：镜像内同时带 wechat-ctl.sh / qq-ctl.sh，靠 WOC_APP_TYPE 分流。
+const QQ_IMAGE = process.env.WOC_QQ_IMAGE || WECHAT_IMAGE;
 const PUID = process.env.PUID || '1000';
 const PGID = process.env.PGID || '1000';
 const TZ = process.env.TZ || 'Asia/Shanghai';
@@ -93,29 +96,44 @@ function envList(inst: Instance): string[] {
     `TZ=${TZ}`,
     `CUSTOM_USER=${inst.kasmUser}`,
     `PASSWORD=${inst.kasmPassword}`,
+    `WOC_APP_TYPE=${normalizeAppType(inst.appType)}`,
   ];
   // baseimage 仅检查该变量是否「已设置」（值无关），设上即不再给 Xvnc 加 -hw3d。
   if (!ENABLE_GPU) env.push('DISABLE_DRI=1');
   // 透传 os 伪装开关给容器内的 00-woc-identity 钩子（决定是否把 /etc/os-release 改成 deepin）。
   env.push(`WOC_SPOOF_OS=${SPOOF_OS ? '1' : '0'}`);
+  // QQ 安装包地址原型透传：官方下载地址可能随版本变化，允许管理员在面板 env 里指定。
+  for (const k of ['QQ_DEB_URL_AMD64', 'QQ_DEB_URL_ARM64', 'QQ_CDN', 'QQ_DEB_AMD64', 'QQ_DEB_ARM64']) {
+    const v = process.env[k];
+    if (v) env.push(`${k}=${v}`);
+  }
   return env;
 }
 
-// 确保微信镜像在本地存在；缺失则从 GHCR 拉取（首次新建实例时镜像通常还没拉过）。
-async function ensureImage(): Promise<void> {
+function appImage(appType: AppType): string {
+  return normalizeAppType(appType) === 'qq' ? QQ_IMAGE : WECHAT_IMAGE;
+}
+
+function appCtlScript(inst: Instance): string {
+  return normalizeAppType(inst.appType) === 'qq' ? '/woc/qq-ctl.sh' : '/woc/wechat-ctl.sh';
+}
+
+// 确保实例镜像在本地存在；缺失则拉取（首次新建实例时镜像通常还没拉过）。
+async function ensureImage(appType: AppType): Promise<void> {
+  const image = appImage(appType);
   try {
-    await docker.getImage(WECHAT_IMAGE).inspect();
+    await docker.getImage(image).inspect();
     return;
   } catch {
     /* 本地没有，下面拉取 */
   }
-  await pullImage();
+  await pullImage(appType);
 }
 
 // 创建并启动一个微信实例容器。若同名容器已存在则先移除（仅容器，不动卷）。
 export async function runInstance(inst: Instance): Promise<void> {
   const net = await ensureNetwork();
-  await ensureImage();
+  await ensureImage(inst.appType);
   try {
     const existing = docker.getContainer(inst.containerName);
     await existing.inspect();
@@ -143,7 +161,7 @@ export async function runInstance(inst: Instance): Promise<void> {
   }
   const container = await docker.createContainer({
     name: inst.containerName,
-    Image: WECHAT_IMAGE,
+    Image: appImage(inst.appType),
     // 内部 hostname 伪装成"个人电脑"名（不再用 woc-wx-<hex>，那是容器/服务器特征）。
     // 反代靠容器名 name 寻址，与此 hostname 无关。
     Hostname: realisticHostname(inst.id),
@@ -176,13 +194,13 @@ export async function ensureRunning(inst: Instance): Promise<void> {
   }
 }
 
-// 升级实例：拉取最新微信镜像后重建容器（保留数据卷 → 登录态不丢）。
+// 升级实例：拉取最新实例镜像后重建容器（保留数据卷 → 登录态不丢）。
 // 拉取失败（本地自构建 / 离线 / 仓库不可达）则用本地现有镜像重建，不阻断。
 export async function upgradeInstance(inst: Instance): Promise<void> {
   try {
-    await pullImage();
+    await pullImage(inst.appType);
   } catch (e: any) {
-    console.warn('[docker] 升级时拉取镜像失败，改用本地镜像重建:', e?.message || e);
+    console.warn(`[docker] 升级${appLabel(inst.appType)}实例时拉取镜像失败，改用本地镜像重建:`, e?.message || e);
   }
   await runInstance(inst);
 }
@@ -238,12 +256,12 @@ export async function removeInstance(inst: Instance, purgeVolume: boolean): Prom
 export async function listOrphanVolumes(referencedVolumes: Set<string>): Promise<
   Array<{ name: string; createdAt?: string; sizeBytes?: number }>
 > {
-  // 容器视角：扫所有容器（含已停止 / Created），收集它们挂载的 woc-data-* 卷名
+  // 容器视角：扫所有容器（含已停止 / Created），收集它们挂载的 woc-data-* / woc-qq-data-* 卷名
   const allContainers = await docker.listContainers({ all: true });
   const containerRefs = new Set<string>();
   for (const c of allContainers) {
     for (const m of c.Mounts || []) {
-      if (typeof m.Name === 'string' && m.Name.startsWith('woc-data-')) containerRefs.add(m.Name);
+      if (typeof m.Name === 'string' && (m.Name.startsWith('woc-data-') || m.Name.startsWith('woc-qq-data-'))) containerRefs.add(m.Name);
     }
   }
   // 与 store 视角并集：取两者都未引用的卷
@@ -252,7 +270,7 @@ export async function listOrphanVolumes(referencedVolumes: Set<string>): Promise
   const { Volumes } = (await (docker as any).listVolumes()) || { Volumes: [] };
   if (!Array.isArray(Volumes)) return [];
   return Volumes
-    .filter((v: any) => typeof v?.Name === 'string' && v.Name.startsWith('woc-data-') && !referenced.has(v.Name))
+    .filter((v: any) => typeof v?.Name === 'string' && (v.Name.startsWith('woc-data-') || v.Name.startsWith('woc-qq-data-')) && !referenced.has(v.Name))
     .map((v: any) => ({
       name: v.Name,
       createdAt: v.CreatedAt,
@@ -267,7 +285,7 @@ export async function removeVolume(name: string): Promise<void> {
   await docker.getVolume(name).remove({ force: true } as any);
 }
 
-// 列出"残留的 woc-wx-* 容器"：在 docker 里存在但 store 没登记的（多为 runInstance 失败时
+// 列出"残留的 woc-wx-* / woc-qq-* 容器"：在 docker 里存在但 store 没登记的（多为 runInstance 失败时
 // 留下的 Created 状态容器，或用户手动 docker run 出来的）。给管理员一键清理。
 export async function listOrphanContainers(
   knownContainerNames: Set<string>,
@@ -275,10 +293,10 @@ export async function listOrphanContainers(
   const all = await docker.listContainers({ all: true });
   const out: Array<{ id: string; name: string; status: string; volumeName?: string }> = [];
   for (const c of all) {
-    const name = (c.Names || []).map((n) => n.replace(/^\//, '')).find((n) => n.startsWith('woc-wx-'));
+    const name = (c.Names || []).map((n) => n.replace(/^\//, '')).find((n) => n.startsWith('woc-wx-') || n.startsWith('woc-qq-'));
     if (!name) continue;
     if (knownContainerNames.has(name)) continue;
-    const vol = (c.Mounts || []).map((m) => m.Name).find((n) => typeof n === 'string' && n.startsWith('woc-data-'));
+    const vol = (c.Mounts || []).map((m) => m.Name).find((n) => typeof n === 'string' && (n.startsWith('woc-data-') || n.startsWith('woc-qq-data-')));
     out.push({ id: c.Id, name, status: c.Status || c.State || '', volumeName: vol });
   }
   return out;
@@ -343,11 +361,11 @@ async function execCapture(inst: Instance, cmd: string[]): Promise<string> {
   });
 }
 
-// 触发下载/安装（detached，立即返回，后台下载）。
-export async function triggerWechat(inst: Instance, cmd: 'install' | 'update'): Promise<void> {
+// 触发应用下载/安装（detached，立即返回，后台下载）。
+export async function triggerApp(inst: Instance, cmd: 'install' | 'update'): Promise<void> {
   const c = docker.getContainer(inst.containerName);
   const exec = await c.exec({
-    Cmd: ['/woc/wechat-ctl.sh', cmd === 'update' ? 'update' : 'install'],
+    Cmd: [appCtlScript(inst), cmd === 'update' ? 'update' : 'install'],
     AttachStdout: false,
     AttachStderr: false,
     User: 'abc',
@@ -355,7 +373,10 @@ export async function triggerWechat(inst: Instance, cmd: 'install' | 'update'): 
   await exec.start({ Detach: true });
 }
 
-export interface WechatStatus {
+// 兼容旧命名导出：内部已按 inst.appType 分流。
+export const triggerWechat = triggerApp;
+
+export interface AppStatus {
   phase: string;
   percent: number;
   installed: boolean;
@@ -364,27 +385,34 @@ export interface WechatStatus {
   updatedAt: number;
 }
 
-const DEFAULT_STATUS: WechatStatus = { phase: 'idle', percent: 0, installed: false, version: '', message: '未安装', updatedAt: 0 };
+export type WechatStatus = AppStatus;
 
-export async function wechatStatus(inst: Instance): Promise<WechatStatus> {
+const DEFAULT_STATUS: AppStatus = { phase: 'idle', percent: 0, installed: false, version: '', message: '未安装', updatedAt: 0 };
+
+export async function appStatus(inst: Instance): Promise<AppStatus> {
   try {
-    const raw = await execCapture(inst, ['/woc/wechat-ctl.sh', 'status']);
+    const raw = await execCapture(inst, [appCtlScript(inst), 'status']);
     const json = JSON.parse(raw.trim());
     return { ...DEFAULT_STATUS, ...json };
   } catch {
-    return DEFAULT_STATUS;
+    return { ...DEFAULT_STATUS, message: `${appLabel(inst.appType)}未安装` };
   }
 }
 
-// 拉取微信镜像（首次部署/更新镜像用）。返回拉取日志的最后状态。
-export async function pullImage(onProgress?: (line: any) => void): Promise<void> {
+// 兼容旧命名导出：内部已按 inst.appType 分流。
+export const wechatStatus = appStatus;
+
+// 拉取实例镜像（首次部署/更新镜像用）。返回拉取日志的最后状态。
+export async function pullImage(appTypeOrProgress?: AppType | ((line: any) => void), onProgress?: (line: any) => void): Promise<void> {
+  const appType: AppType = typeof appTypeOrProgress === 'string' ? normalizeAppType(appTypeOrProgress) : 'wechat';
+  const progress = typeof appTypeOrProgress === 'function' ? appTypeOrProgress : onProgress;
   return await new Promise((resolve, reject) => {
-    docker.pull(WECHAT_IMAGE, (err: any, stream: NodeJS.ReadableStream) => {
+    docker.pull(appImage(appType), (err: any, stream: NodeJS.ReadableStream) => {
       if (err) return reject(err);
       docker.modem.followProgress(
         stream,
         (e: any) => (e ? reject(e) : resolve()),
-        (ev: any) => onProgress?.(ev),
+        (ev: any) => progress?.(ev),
       );
     });
   });
@@ -507,4 +535,4 @@ export function instanceTarget(inst: Instance): string {
   return `http://${inst.containerName}:3000`;
 }
 
-export { WECHAT_IMAGE };
+export { WECHAT_IMAGE, QQ_IMAGE };

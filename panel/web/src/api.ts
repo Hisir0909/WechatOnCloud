@@ -1,3 +1,9 @@
+export type AppType = 'wechat' | 'qq';
+
+export function appLabel(appType?: AppType): string {
+  return appType === 'qq' ? 'QQ' : '微信';
+}
+
 export interface PanelUser {
   id: string;
   username: string;
@@ -21,6 +27,7 @@ export interface WechatStatus {
 export type RuntimeState = 'running' | 'stopped' | 'missing';
 export interface PanelInstance {
   id: string;
+  appType: AppType;
   name: string;
   createdAt: string;
   createdBy: string;
@@ -86,10 +93,10 @@ export const api = {
 
   // 微信实例
   listInstances: () => req<{ instances: InstanceWithStatus[] }>('/api/instances'),
-  createInstance: (name: string, allowedUserIds: string[] = [], reuseVolume?: string) =>
+  createInstance: (name: string, allowedUserIds: string[] = [], reuseVolume?: string, appType: AppType = 'wechat') =>
     req<{ instance: PanelInstance }>('/api/admin/instances', {
       method: 'POST',
-      body: JSON.stringify({ name, allowedUserIds, reuseVolume: reuseVolume || undefined }),
+      body: JSON.stringify({ name, allowedUserIds, reuseVolume: reuseVolume || undefined, appType }),
     }),
   regenMachineId: (id: string) =>
     req(`/api/admin/instances/${id}/regen-machine-id`, { method: 'POST' }),

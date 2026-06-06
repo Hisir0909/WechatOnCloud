@@ -64,9 +64,10 @@ ENV LANG=zh_CN.UTF-8 \
 COPY woc-www-patch.sh woc-ime.pl /woc/
 RUN chmod +x /woc/woc-www-patch.sh && /woc/woc-www-patch.sh
 
-# 微信下载/解压控制脚本（运行时由面板经 docker exec 触发，状态写入数据卷 /config/.woc-state）
-COPY wechat-ctl.sh /woc/wechat-ctl.sh
-RUN chmod +x /woc/wechat-ctl.sh
+# 应用下载/解压控制脚本（运行时由面板经 docker exec 触发，状态写入数据卷 /config/.woc-state）
+# wechat-ctl.sh 为当前稳定路径；qq-ctl.sh 是同镜像内的 QQ 原型支持，面板按实例 appType 调用。
+COPY wechat-ctl.sh qq-ctl.sh /woc/
+RUN chmod +x /woc/wechat-ctl.sh /woc/qq-ctl.sh
 
 # openbox 会话启动时执行此脚本：等待微信就绪 + 常驻拉起微信 + 最小化自动复原看守
 COPY autostart /defaults/autostart

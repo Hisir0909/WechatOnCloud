@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, type PanelUser, type InstanceWithStatus } from '../api';
+import { api, appLabel, type AppType, type PanelUser, type InstanceWithStatus } from '../api';
 import { useUI, PasswordInput } from '../ui';
 import { useAuth } from '../auth';
 
@@ -31,7 +31,7 @@ export default function Admin({ onOpenMenu, onChangePassword }: { onOpenMenu: ()
   const [acting, setActing] = useState<Record<string, string>>({}); // 实例 id → 进行中的动作文案（启动中/升级中…）
   // 未使用的旧数据卷（来自之前删实例时未勾选"彻底清除"）：允许复用以继承聊天记录，或显式删除。
   const [orphanVols, setOrphanVols] = useState<{ name: string; createdAt?: string; sizeBytes?: number }[]>([]);
-  // 残留 woc-wx-* 容器（runInstance 启动失败遗留的 Created 容器等）：占着卷名让删卷报 409。
+  // 残留 woc-wx-* / woc-qq-* 容器（runInstance 启动失败遗留的 Created 容器等）：占着卷名让删卷报 409。
   const [orphanConts, setOrphanConts] = useState<{ id: string; name: string; status: string; volumeName?: string }[]>([]);
   const setAct = (id: string, label: string | null) =>
     setActing((a) => {
@@ -95,7 +95,7 @@ export default function Admin({ onOpenMenu, onChangePassword }: { onOpenMenu: ()
   const removeOrphanVol = async (name: string) => {
     const ok = await confirm({
       title: `彻底删除数据卷「${name}」？`,
-      body: '该卷里保存的微信本地数据（聊天记录缓存等）将永久消失，无法恢复。',
+      body: '该卷里保存的应用本地数据（聊天记录缓存等）将永久消失，无法恢复。',
       danger: true,
       confirmText: '彻底删除',
     });
@@ -131,7 +131,7 @@ export default function Admin({ onOpenMenu, onChangePassword }: { onOpenMenu: ()
       );
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(load, 1000);
-      toast(kind === 'install' ? '已开始下载微信' : '已开始更新', 'ok');
+      toast(kind === 'install' ? `已开始下载${appLabel(inst.appType)}` : '已开始更新', 'ok');
     } catch (e: any) {
       toast(e.message || '操作失败', 'error');
     }
@@ -204,7 +204,7 @@ export default function Admin({ onOpenMenu, onChangePassword }: { onOpenMenu: ()
         {isAdmin && (
           <>
             <div className="section-row">
-              <span className="section-title">微信实例</span>
+              <span className="section-title">应用实例</span>
               <button className="btn-text" onClick={() => setCreatingInst(true)}>
                 + 新建实例
               </button>
@@ -765,7 +765,7 @@ function DeleteInstance({ inst, onClose, onDone }: { inst: InstanceWithStatus; o
   );
 }
 
-// 管理页的实例卡片：含微信版本管理（下载/更新）+ 重命名/分配/删除
+// 管理页的实例卡片：含应用版本管理（下载/更新）+ 重命名/分配/删除
 function InstanceAdminCard({
   inst,
   userCount,
@@ -796,10 +796,11 @@ function InstanceAdminCard({
   onSecurity: () => void;
 }) {
   const wx = inst.wechat;
+  const label = appLabel(inst.appType);
   const busy = BUSY_PHASES.includes(wx.phase);
   const installed = wx.installed && wx.phase !== 'downloading';
   const offline = inst.runtime !== 'running';
-  const working = !!acting || busy; // 生命周期操作中 或 微信下载/更新中 → 锁住卡片
+  const working = !!acting || busy; // 生命周期操作中 或 应用下载/更新中 → 锁住卡片
 
   let badge: { text: string; cls: string };
   if (acting) badge = { text: '处理中', cls: 'tag-busy' };
@@ -813,13 +814,14 @@ function InstanceAdminCard({
   else if (busy) sub = wx.percent >= 0 ? `${wx.message || '处理中'} ${wx.percent}%` : wx.message || '请稍候…';
   else if (wx.phase === 'error') sub = wx.message || '操作失败，可重试';
   else if (offline) sub = inst.runtime === 'missing' ? '容器尚未创建' : '容器已停止';
-  else if (installed) sub = wx.version ? `微信 ${wx.version}` : '微信已安装';
-  else sub = '微信尚未安装';
+  else if (installed) sub = wx.version ? `${label} ${wx.version}` : `${label}已安装`;
+  else sub = `${label}尚未安装`;
 
   return (
     <div className="inst-card">
       <div className="inst-head">
         <span className="inst-name">{inst.name}</span>
+        <span className="tag">{label}</span>
         <span className={'tag ' + badge.cls}>{badge.text}</span>
       </div>
       <div className="inst-sub">
@@ -845,7 +847,7 @@ function InstanceAdminCard({
                 {inst.runtime === 'missing' ? '创建并启动' : '启动实例'}
               </button>
             ) : (
-              <button className="btn btn-primary inst-act-wide" disabled={!installed} onClick={onEnter} title={installed ? '' : '需先下载安装微信'}>
+              <button className="btn btn-primary inst-act-wide" disabled={!installed} onClick={onEnter} title={installed ? '' : `需先下载安装${label}`}>
                 进入实例
               </button>
             )}
@@ -854,7 +856,7 @@ function InstanceAdminCard({
           <div className="inst-admin-links">
             {!offline && (
               <button className="btn-text" onClick={() => onTrigger(inst, installed ? 'update' : 'install')}>
-                {installed ? '更新微信' : '下载安装'}
+                {installed ? `更新${label}` : '下载安装'}
               </button>
             )}
             <button className="btn-text" onClick={onUpgrade} title="拉取最新镜像并重建（保留聊天记录），把实例更新到新版">
@@ -955,7 +957,7 @@ function CreateUser({ instances, onClose, onDone }: { instances: InstanceWithSta
           onChange={(e) => setUsername(e.target.value)}
         />
         <PasswordInput placeholder="初始密码（至少 6 位）" autoComplete="new-password" value={password} onChange={setPassword} />
-        <div className="field-label">可访问的微信实例</div>
+        <div className="field-label">可访问的实例</div>
         <ChipMultiSelect
           options={instances.map((i) => ({ id: i.id, label: i.name }))}
           selected={sel}
@@ -977,6 +979,7 @@ function CreateUser({ instances, onClose, onDone }: { instances: InstanceWithSta
 }
 
 function CreateInstance({ subs, onClose, onDone }: { subs: PanelUser[]; onClose: () => void; onDone: () => void }) {
+  const [appType, setAppType] = useState<AppType>('wechat');
   const [name, setName] = useState('');
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [err, setErr] = useState('');
@@ -984,6 +987,8 @@ function CreateInstance({ subs, onClose, onDone }: { subs: PanelUser[]; onClose:
   // 未使用的旧数据卷（之前删除实例但未勾选「彻底清除」时保留下来的），允许在此复用以继承聊天记录。
   const [orphans, setOrphans] = useState<{ name: string; createdAt?: string }[]>([]);
   const [reuse, setReuse] = useState<string>(''); // '' = 不复用，新建空卷
+  const label = appLabel(appType);
+  const compatibleOrphans = orphans.filter((v) => appType === 'qq' ? v.name.startsWith('woc-qq-data-') : v.name.startsWith('woc-data-'));
 
   useEffect(() => {
     let alive = true;
@@ -998,12 +1003,16 @@ function CreateInstance({ subs, onClose, onDone }: { subs: PanelUser[]; onClose:
     };
   }, []);
 
+  useEffect(() => {
+    setReuse('');
+  }, [appType]);
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr('');
     setBusy(true);
     try {
-      await api.createInstance(name.trim(), [...sel], reuse || undefined);
+      await api.createInstance(name.trim(), [...sel], reuse || undefined, appType);
       onDone();
     } catch (e: any) {
       setErr(e.message || '创建失败');
@@ -1015,8 +1024,13 @@ function CreateInstance({ subs, onClose, onDone }: { subs: PanelUser[]; onClose:
   return (
     <div className="modal-mask" onClick={onClose}>
       <form className="card modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <h2>新建微信实例</h2>
-        <input className="input" placeholder="实例名称（如：我的微信 / 公司号）" value={name} onChange={(e) => setName(e.target.value)} />
+        <h2>新建实例</h2>
+        <div className="field-label">应用类型</div>
+        <select className="input" value={appType} onChange={(e) => setAppType(e.target.value as AppType)}>
+          <option value="wechat">微信</option>
+          <option value="qq">QQ（原型）</option>
+        </select>
+        <input className="input" placeholder={`实例名称（如：我的${label} / 公司号）`} value={name} onChange={(e) => setName(e.target.value)} />
         <div className="field-label">允许访问的子账号（管理员默认可访问全部）</div>
         <ChipMultiSelect
           options={subs.map((u) => ({ id: u.id, label: u.username }))}
@@ -1024,12 +1038,12 @@ function CreateInstance({ subs, onClose, onDone }: { subs: PanelUser[]; onClose:
           onToggle={(id) => setSel((s) => toggleSet(s, id))}
           empty="暂无子账号"
         />
-        {orphans.length > 0 && (
+        {compatibleOrphans.length > 0 && (
           <>
             <div className="field-label" style={{ marginTop: 12 }}>数据卷（可选）</div>
             <select className="input" value={reuse} onChange={(e) => setReuse(e.target.value)}>
               <option value="">新建空卷（全新登录）</option>
-              {orphans.map((v) => (
+              {compatibleOrphans.map((v) => (
                 <option key={v.name} value={v.name}>
                   复用 · {v.name}
                   {v.createdAt ? `（${v.createdAt.slice(0, 10)} 创建）` : ''}
@@ -1037,12 +1051,12 @@ function CreateInstance({ subs, onClose, onDone }: { subs: PanelUser[]; onClose:
               ))}
             </select>
             <div className="muted small" style={{ marginTop: 4 }}>
-              复用旧卷需**用原微信号扫码登录**才能解密历史消息；用别的号登录将看不到旧记录。
+              复用旧卷需用原{label}账号登录才能继承本地数据；用别的号登录将看不到旧记录。
             </div>
           </>
         )}
         {err && <div className="error">{err}</div>}
-        <div className="muted small" style={{ marginTop: 4 }}>创建后会拉起一个新的微信容器，进入后扫码登录。</div>
+        <div className="muted small" style={{ marginTop: 4 }}>创建后会拉起一个新的{label}容器，进入后登录对应账号。</div>
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>
             取消

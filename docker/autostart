@@ -1,16 +1,34 @@
 #!/bin/bash
 # 由 KasmVNC base 的 openbox 会话在桌面就绪后执行（以 app 用户身份）。
-# 微信本体由面板经 docker exec 触发下载/解压到数据卷 /config/wechat（见 wechat-ctl.sh），
-# 本脚本只负责：等待微信就绪 + 常驻拉起（关窗自动重开；更新后从新版本路径重启）。
+# 应用本体由面板经 docker exec 触发下载/解压到数据卷（微信: /config/wechat；QQ: /config/qq），
+# 本脚本只负责：等待应用就绪 + 常驻拉起（关窗自动重开；更新后从新版本路径重启）。
 
 set -u
 
-WECHAT_BIN=/config/wechat/opt/wechat/wechat
+APP_TYPE="${WOC_APP_TYPE:-wechat}"
+case "${APP_TYPE}" in
+    qq)
+        APP_LABEL="QQ"
+        APP_BIN_CANDIDATES="/config/qq/opt/QQ/qq /config/qq/opt/qq/qq /config/qq/usr/bin/qq"
+        ;;
+    *)
+        APP_TYPE="wechat"
+        APP_LABEL="微信"
+        APP_BIN_CANDIDATES="/config/wechat/opt/wechat/wechat"
+        ;;
+esac
+
+find_app_bin() {
+    for p in ${APP_BIN_CANDIDATES}; do
+        [ -x "$p" ] && echo "$p" && return 0
+    done
+    return 1
+}
 
 # 容器内无 GPU，强制软件渲染
 export LIBGL_ALWAYS_SOFTWARE=1
 
-# 防“最小化后丢失”：本桌面（openbox）无任务栏，微信被最小化就无处恢复 → 黑屏。
+# 防“最小化后丢失”：本桌面（openbox）无任务栏，应用被最小化就无处恢复 → 黑屏。
 # 看守进程：每 2s 把“被最小化（不可见）”的顶层窗口重新激活，相当于禁用最小化。
 (
     export DISPLAY="${DISPLAY:-:1}"
@@ -23,25 +41,25 @@ export LIBGL_ALWAYS_SOFTWARE=1
     done
 ) &
 
-# 1) 等待微信安装就绪（首次需在面板点「下载并安装」）
+# 1) 等待应用安装就绪（首次需在面板点「下载并安装」）
 notified=0
-while [ ! -x "${WECHAT_BIN}" ]; do
+while ! APP_BIN="$(find_app_bin)"; do
     if [ "${notified}" -eq 0 ]; then
-        echo "[autostart] 微信尚未安装，等待面板触发下载…（首次使用请在面板点「下载并安装微信」）"
+        echo "[autostart] ${APP_LABEL}尚未安装，等待面板触发下载…（首次使用请在面板点「下载并安装${APP_LABEL}」）"
         notified=1
     fi
     sleep 2
 done
 
-# 3) 常驻拉起微信
+# 3) 常驻拉起应用
 while true; do
-    if [ ! -x "${WECHAT_BIN}" ]; then
+    if ! APP_BIN="$(find_app_bin)"; then
         # 更新过程中本体被临时挪走，等就位再继续
         sleep 2
         continue
     fi
-    echo "[autostart] 启动微信: ${WECHAT_BIN}"
-    "${WECHAT_BIN}"
-    echo "[autostart] 微信已退出，2 秒后重启"
+    echo "[autostart] 启动${APP_LABEL}: ${APP_BIN}"
+    "${APP_BIN}"
+    echo "[autostart] ${APP_LABEL}已退出，2 秒后重启"
     sleep 2
 done

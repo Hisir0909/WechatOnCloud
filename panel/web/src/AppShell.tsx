@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './auth';
 import { useUI, PasswordInput } from './ui';
-import { api, type InstanceWithStatus } from './api';
+import { api, appLabel, type InstanceWithStatus } from './api';
 import InstanceView from './pages/Desktop';
 import Admin from './pages/Admin';
 
@@ -175,7 +175,7 @@ function Sidebar({ collapsed, onToggleCollapsed }: { collapsed: boolean; onToggl
         </button>
       </nav>
 
-      {!collapsed && <div className="sb-section">微信实例</div>}
+      {!collapsed && <div className="sb-section">应用实例</div>}
       <div className="sb-list">
         {instances.length === 0 && !collapsed && <div className="sb-empty">暂无可用实例</div>}
         {instances.map((inst) => {
@@ -246,13 +246,13 @@ function HomeView({ onOpenMenu, onChangePassword }: { onOpenMenu: () => void; on
             <span className="warn-icon">!</span>
             <span className="warn-text">
               <b>你还在使用默认密码</b>
-              <span>该系统登录着你的微信，请立即修改密码 ›</span>
+              <span>该系统可能登录着你的微信 / QQ，请立即修改密码 ›</span>
             </span>
           </button>
         )}
 
         <div className="section-row">
-          <span className="section-title">我的微信实例</span>
+          <span className="section-title">我的应用实例</span>
           {isAdmin && (
             <button className="btn-text" onClick={() => nav('/admin')}>
               管理 ›
@@ -265,8 +265,8 @@ function HomeView({ onOpenMenu, onChangePassword }: { onOpenMenu: () => void; on
             <div className="empty-blob">
               <img src="/favicon.svg" alt="" />
             </div>
-            <div className="empty-title">还没有微信实例</div>
-            <div className="empty-sub">{isAdmin ? '去「管理」新建一个微信实例' : '请联系管理员为你分配实例'}</div>
+            <div className="empty-title">还没有应用实例</div>
+            <div className="empty-sub">{isAdmin ? '去「管理」新建一个微信 / QQ 实例' : '请联系管理员为你分配实例'}</div>
           </div>
         ) : (
           <div className="inst-grid">
@@ -276,7 +276,7 @@ function HomeView({ onOpenMenu, onChangePassword }: { onOpenMenu: () => void; on
                 <button key={inst.id} className="home-card" onClick={() => nav(`/i/${inst.id}`)}>
                   <span className="home-card-av">{inst.name.slice(0, 1)}</span>
                   <span className="home-card-main">
-                    <span className="home-card-name">{inst.name}</span>
+                    <span className="home-card-name">{inst.name} <span className="muted small">{appLabel(inst.appType)}</span></span>
                     <span className={'home-card-st ' + st.cls}>● {st.text}</span>
                   </span>
                   <span className="enter-arrow">›</span>
