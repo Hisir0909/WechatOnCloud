@@ -29,16 +29,25 @@ const INSTANCE_MEM = INSTANCE_MEM_GB > 0 ? Math.floor(INSTANCE_MEM_GB * 1024 * 1
 // 降低被腾讯按"非真实设备/设备农场"判风险的概率。注意：尽力而为，非保证；详见 doc/设备伪装.md。
 const SPOOF_OS = process.env.WOC_SPOOF_OS !== '0';
 
-// 给实例容器派生一个"像个人电脑"的内部 hostname（替代 woc-wx-<hex> 这种容器/服务器特征）。
+// 给实例容器派生一个"像个人电脑"的内部 hostname（替代 woc-wx/woc-qq-<hex> 这种容器/服务器特征）。
 // 从 inst.id 稳定派生：同一实例每次重建得到相同名字、不同实例不同。仅作伪装，不参与寻址
 // （反代用容器名 containerName，不用此 hostname）。
-function realisticHostname(id: string): string {
-  const words = ['deepin', 'lenovo', 'thinkpad', 'matebook', 'xiaoxin', 'legion', 'dell', 'asus', 'desktop', 'home'];
+function stableHash(s: string): number {
   let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
-  const w = words[h % words.length];
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+function realisticHostname(id: string, appType: AppType): string {
+  const app = normalizeAppType(appType);
+  // QQ 会把 hostname 明显展示成"设备名称"；避免 desktop-pc-xxx 这类模板化名称，QQ 单独使用更像真实笔记本型号的词表。
+  const names = app === 'qq'
+    ? ['xiaoxin-pro', 'matebook-14', 'matebook-x', 'thinkpad-x1', 'thinkpad-t14', 'lenovo-yoga', 'legion-y7000', 'dell-xps13', 'latitude-7420', 'zenbook-14']
+    : ['deepin', 'lenovo', 'thinkpad', 'matebook', 'xiaoxin', 'legion', 'dell', 'asus', 'desktop', 'home'];
+  const h = stableHash(`${app}:${id}`);
+  const w = names[h % names.length];
   const n = ((h >>> 8) % 900) + 100; // 100-999，避免前导 0
-  return `${w}-pc-${n}`;
+  return app === 'qq' ? `${w}-${n}` : `${w}-pc-${n}`;
 }
 
 const docker = new Docker(); // 默认连 /var/run/docker.sock
@@ -162,9 +171,9 @@ export async function runInstance(inst: Instance): Promise<void> {
   const container = await docker.createContainer({
     name: inst.containerName,
     Image: appImage(inst.appType),
-    // 内部 hostname 伪装成"个人电脑"名（不再用 woc-wx-<hex>，那是容器/服务器特征）。
+    // 内部 hostname 伪装成"个人电脑"名（不再用 woc-wx/woc-qq-<hex>，那是容器/服务器特征）。
     // 反代靠容器名 name 寻址，与此 hostname 无关。
-    Hostname: realisticHostname(inst.id),
+    Hostname: realisticHostname(inst.id, inst.appType),
     Env: envList(inst),
     ExposedPorts: { '3000/tcp': {} },
     HostConfig: hostConfig,
