@@ -62,7 +62,7 @@
 |------|------|
 | [运行原理与 Docker 指南](doc/运行原理.md) | 工作原理 + 架构图；面向 Docker 新手的逐步拆解、常用命令、架构自动适配 |
 | [部署与运维](doc/部署与运维.md) | 数据持久化、常见问题排查、忘记超管密码的离线找回、目录结构 |
-| [设备伪装与风控应对](doc/设备伪装.md) | 唯一 machine-id / 真实 hostname / os-release 伪装；账号被微信强制退出循环时怎么办 |
+| [设备伪装与风控应对](doc/设备伪装.md) | 唯一 machine-id / 真实 hostname / os-release 伪装；账号被微信 / QQ 强制退出循环时怎么办 |
 | [发布到 GHCR](doc/发布到GHCR.md) | 用 GitHub Actions 或本机 buildx 把镜像发布到 GHCR |
 | [技术方案](doc/技术方案.md) | 完整设计文档与选型权衡 |
 
@@ -106,6 +106,8 @@ docker compose up -d            # 直接从 GHCR 拉取
 之后被授权的用户换任意设备打开同一地址登录面板，看到自己有权访问的实例，进入即是**同一个**微信会话。
 
 > 宿主只对外暴露面板的 `36080` 一个端口；微信实例容器仅在 docker 网络内、由面板反代，不直连宿主。要改端口/版本/账号见 `.env`（可配置项见 [.env.example](.env.example)）。镜像会按 CPU 架构自动适配（[详见文档](doc/运行原理.md#架构自动适配)）。
+
+> QQ 实例仍处于原型验证阶段。创建 QQ 实例前，需先在 `.env` 里配置官方 QQ Linux deb 下载地址：`QQ_DEB_URL_AMD64` 或 `QQ_DEB_URL_ARM64`。当前可参考官方 latest 配置 `https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/linuxConfig.js`，详见 [.env.example](.env.example)。
 
 ### 面板能做什么
 

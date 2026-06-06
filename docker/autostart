@@ -10,6 +10,13 @@ case "${APP_TYPE}" in
     qq)
         APP_LABEL="QQ"
         APP_BIN_CANDIDATES="/config/qq/opt/QQ/qq /config/qq/opt/qq/qq /config/qq/usr/bin/qq"
+        # QQNT/Electron 默认把登录态、配置和消息库写入 XDG 配置目录（通常是 ~/.config/QQ）。
+        # 显式把 HOME/XDG_* 固定到 /config 这个实例数据卷，避免落到基础镜像临时 home 导致重建容器后丢登录态。
+        export HOME="/config"
+        export XDG_CONFIG_HOME="/config/.config"
+        export XDG_DATA_HOME="/config/.local/share"
+        export XDG_CACHE_HOME="/config/.cache"
+        mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
         ;;
     *)
         APP_TYPE="wechat"

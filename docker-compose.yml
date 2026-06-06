@@ -16,7 +16,7 @@ services:
       - WOC_WECHAT_IMAGE=${WOC_IMAGE_PREFIX:-ghcr.io/gloridust}/wechat-on-cloud:${WOC_VERSION:-latest}
       # QQ 支持仍是原型：当前先复用同一个实例镜像（镜像内同时带 wechat-ctl.sh / qq-ctl.sh）。
       - WOC_QQ_IMAGE=${WOC_IMAGE_PREFIX:-ghcr.io/gloridust}/wechat-on-cloud:${WOC_VERSION:-latest}
-      # QQ Linux 官方下载地址可能随版本变化；需要时在 .env 指定完整 deb URL 或文件名（见 .env.example）。
+      # QQ Linux 官方下载地址可能随版本变化；需要时在 .env 指定完整 deb URL（见 .env.example）。
       - QQ_DEB_URL_AMD64=${QQ_DEB_URL_AMD64:-}
       - QQ_DEB_URL_ARM64=${QQ_DEB_URL_ARM64:-}
       - QQ_CDN=${QQ_CDN:-}

@@ -401,7 +401,7 @@ app.put('/api/admin/instances/:id/mem-limits', async (req, reply) => {
 });
 
 // 重置实例的设备 machine-id（仅管理员）：滚一个全新的唯一设备身份并重启实例。
-// 用于某微信账号被腾讯按"设备风险"标记、登录即被踢时，像"换台新设备"一样恢复。会触发重新扫码登录。
+// 用于某微信 / QQ 账号被腾讯按"设备风险"标记、登录即被踢时，像"换台新设备"一样恢复。会触发重新扫码登录。
 app.post('/api/admin/instances/:id/regen-machine-id', async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
   const id = (req.params as any).id;

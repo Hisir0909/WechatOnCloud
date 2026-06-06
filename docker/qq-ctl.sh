@@ -6,6 +6,8 @@
 # QQ 官方 Linux 包下载地址偶有调整，本脚本优先使用环境变量：
 #   QQ_DEB_URL_AMD64 / QQ_DEB_URL_ARM64   直接指定完整 deb URL（推荐）
 # 若未指定，则尝试使用 QQ_CDN + QQ_DEB_AMD64 / QQ_DEB_ARM64 拼接。
+# 当前官方 latest 配置可参考：
+#   https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/linuxConfig.js
 set -u
 
 STATE_DIR="${WOC_STATE_DIR:-/config/.woc-state}"
@@ -16,7 +18,7 @@ WORK_DIR="/config/.woc-qq-dl"
 VERSION_FILE="$INSTALL_DIR/.woc-version"
 UA="Mozilla/5.0"
 
-# 可通过环境变量覆盖。默认值仅作原型占位，若失效请在实例镜像/面板环境里显式传 QQ_DEB_URL_*。
+# 可通过环境变量覆盖。默认值仅作原型占位，官方当前直链通常包含版本与 release hash；推荐显式传 QQ_DEB_URL_*。
 QQ_CDN="${QQ_CDN:-https://dldir1.qq.com/qqfile/qq/QQNT/Linux}"
 QQ_DEB_AMD64="${QQ_DEB_AMD64:-}"
 QQ_DEB_ARM64="${QQ_DEB_ARM64:-}"
